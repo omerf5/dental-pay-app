@@ -30,5 +30,11 @@
 <script src="config.js"></script>
 <script src="loader.js"></script>
 <script src="auth.js"></script>
+
+  <script>
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js');
+  }
+</script>
 </body>
 </html>
