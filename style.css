@@ -1,0 +1,105 @@
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap');
+/* كحلي وأبيض من الشعار */
+:root{color-scheme:light;--bg:#fff;--card:#fffffff0;--ink:#0a2a52;--mute:#536a8a;--line:#cfdbea;--main:#0a2f5c;--hi:#1d5491;--low:#0a2f5c;--edge:#04162d;--on:#fff;--bad:#c4161c;--bad-bg:#fde8e8;--wait:#8a5300;--ok:#0d7560;--b1:#fff;--b2:#e9f0f8;--be:#a9bbd3}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#071a33;--card:#0e2849;--ink:#f4f9ff;--mute:#aec2da;--line:#27476f;--main:#f4f9ff;--hi:#fff;--low:#cddcee;--edge:#7f9cc0;--on:#0a2a52;--bad:#ff9a92;--bad-bg:#4a1820;--wait:#ffd08a;--ok:#8fe0c9;--b1:#1a3a63;--b2:#12304f;--be:#051225}:root:not([data-theme=light]) .logo-day{display:none}:root:not([data-theme=light]) .logo-night{display:inline}:root:not([data-theme=light]) body::before{background-image:url(bg-dark.png);opacity:.16}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#071a33;--card:#0e2849;--ink:#f4f9ff;--mute:#aec2da;--line:#27476f;--main:#f4f9ff;--hi:#fff;--low:#cddcee;--edge:#7f9cc0;--on:#0a2a52;--bad:#ff9a92;--bad-bg:#4a1820;--wait:#ffd08a;--ok:#8fe0c9;--b1:#1a3a63;--b2:#12304f;--be:#051225}
+:root[data-theme=dark] .logo-day{display:none}
+:root[data-theme=dark] .logo-night{display:inline}
+:root[data-theme=dark] body::before{background-image:url(bg-dark.png);opacity:.16}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.7 'IBM Plex Sans Arabic',Tahoma,sans-serif}
+body::before{content:"";position:fixed;inset:0;background:url(bg.png) center/min(96vw,34rem) no-repeat;opacity:.3;pointer-events:none;z-index:-1}
+.logo-night{display:none}
+main{max-width:32rem;margin:auto;padding:1rem 1rem calc(7rem + env(safe-area-inset-bottom))}
+h1,h2,b{font-weight:700}
+h1{font-size:1.7rem;margin:.4rem 0;-webkit-text-stroke:.4px}
+h2{font-size:1.3rem;-webkit-text-stroke:.3px}
+h2::before{content:"";display:inline-block;width:1em;height:1em;margin-inline-end:.4rem;vertical-align:-.1em;background:var(--ink);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 2c2 0 3 1 5 1s3-1 5-1c4 0 5 4 4 7-1 2-1 3-2 7-.5 3-1 6-2.5 6S15 15 12 15s-3 7-4.5 7S5.5 19 5 16c-1-4-1-5-2-7-1-3 0-7 4-7z'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 2c2 0 3 1 5 1s3-1 5-1c4 0 5 4 4 7-1 2-1 3-2 7-.5 3-1 6-2.5 6S15 15 12 15s-3 7-4.5 7S5.5 19 5 16c-1-4-1-5-2-7-1-3 0-7 4-7z'/%3E%3C/svg%3E") center/contain no-repeat}
+.brand{text-align:center;margin:2.5rem 0 1rem}
+.brand img{width:min(70vw,16rem)}
+button,input,textarea{font:inherit;border-radius:.9rem}
+button{min-height:3.4rem;padding:.5rem 1.2rem;margin-bottom:7px;font-weight:700;cursor:pointer;color:var(--ink);background:linear-gradient(var(--b1),var(--b2));border:1px solid var(--be);box-shadow:inset 0 2px 0 #ffffff40,inset 0 -3px 5px #0000001a,0 6px 0 var(--be),0 11px 14px #00000038;transition:transform .08s,box-shadow .08s}
+button.on,button.go{color:var(--on);background:linear-gradient(var(--hi),var(--low));border-color:var(--edge);box-shadow:inset 0 2px 0 #ffffff55,inset 0 -3px 6px #00000033,0 6px 0 var(--edge),0 12px 16px #00000045}
+button:active{transform:translateY(5px);box-shadow:inset 0 3px 7px #00000045,0 1px 0 var(--edge)}
+button:disabled{opacity:.6}
+input,textarea{width:100%;min-height:3.5rem;margin:.4rem 0;padding:.6rem 1rem;border:2px solid var(--line);background:var(--card);color:var(--ink);box-shadow:inset 0 2px 5px #0000001a}
+input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+#form .go{width:100%;margin-top:.8rem}
+nav{display:flex;gap:.6rem;margin:.8rem 0;flex-wrap:wrap}
+nav button{flex:1}
+nav.bottom{position:fixed;bottom:0;left:0;right:0;margin:0;padding:.7rem max(.7rem,calc(50vw - 16rem)) calc(.5rem + env(safe-area-inset-bottom));background:var(--card);border-top:2px solid var(--line);z-index:4;flex-wrap:nowrap;align-items:center;gap:.45rem}
+nav.bottom button{flex:1 1 0;min-width:0;padding:.5rem .55rem;font-size:.92rem;white-space:nowrap;margin-bottom:0}
+nav.bottom #more{flex:0 0 2.9rem;width:2.9rem;min-width:2.9rem;padding:0;font-size:1.3rem}
+
+/* زر الوضع الليلي ثابت في أعلى اليسار */
+.theme-toggle{position:fixed;top:.75rem;left:.75rem;width:3.2rem;min-height:3.2rem;padding:0;border-radius:50%;z-index:5;margin-bottom:0}
+
+/* زر الخروج ثابت في أقصى اليمين بالأعلى في واجهة الطالب */
+.logout-corner{position:fixed;top:.75rem;right:.75rem;min-height:3.4rem;padding:.5rem 1.2rem;margin:0;border-radius:.9rem;font-weight:700;z-index:5;display:inline-flex;align-items:center;white-space:nowrap}
+
+/* لوحة المشرف: خروج في أقصى اليمين، الإعدادات بجانبه، وبنفس حجم أزرار الطلاب */
+.admin-top-bar{display:flex;flex-direction:row;justify-content:flex-start;align-items:center;gap:.65rem;margin:0 0 .65rem;padding-left:4rem;flex-wrap:nowrap}
+.admin-top-bar button{margin-bottom:0;min-height:3.4rem;padding:.5rem 1.2rem;font-size:1rem;font-weight:700;border-radius:.9rem;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
+.admin-top-bar svg{width:1.25rem;height:1.25rem;margin-inline-end:.4rem;flex:none}
+.admin-title{margin:.2rem 0 .8rem;text-align:start}
+
+/* صفحة الطالب: الاسم على اليمين، وزر الإعدادات ثابت في نفس مستوى الاسم على أقصى اليسار */
+.student-header{display:flex;justify-content:space-between;align-items:center;gap:.6rem;margin:2.6rem 0 .8rem;flex-wrap:nowrap}
+.student-header>div{min-width:0}
+.settings-inline{margin-bottom:0;min-height:3.4rem;padding:.5rem 1.2rem;font-size:1rem;font-weight:700;border-radius:.9rem;display:inline-flex;align-items:center;white-space:nowrap;flex:none}
+.settings-inline svg{width:1.25rem;height:1.25rem;margin-inline-end:.4rem;flex:none}
+
+#names{display:block;width:100%;max-width:100%;min-height:7rem;max-height:18rem;resize:vertical;overflow-y:auto}
+.box{background:var(--card);border:1px solid var(--line);border-radius:1.1rem;padding:1.1rem;margin:.9rem 0;box-shadow:0 5px 0 var(--line)}
+.box:empty{display:none}
+[data-copy]{font-size:.9rem}
+.code-btn{display:block;margin-inline-start:auto;margin-top:.6rem}
+.theme-toggle svg{width:1.6rem;height:1.6rem;vertical-align:middle}
+.brand.small{margin:0 0 .5rem}.brand.small img{width:8.5rem}
+.total{font-size:2.4rem;font-weight:700}
+.row{display:flex;justify-content:space-between;gap:.6rem;align-items:center;flex-wrap:wrap}
+.mute{color:var(--mute);font-size:.93rem}
+.ok{color:var(--ok);font-weight:700}
+.wait{color:var(--wait);font-weight:700}
+.bad{color:var(--bad);font-weight:700}
+.status{margin:.5rem 0}
+.status.bad{background:var(--bad-bg);border:2px solid var(--bad);border-radius:.8rem;padding:.5rem .8rem}
+.box.warn,#msg.bad{background:var(--bad-bg);border:2px solid var(--bad);color:var(--bad);font-weight:700}
+[hidden]{display:none!important}
+#loader{position:fixed;inset:0;display:grid;place-items:center;background:color-mix(in srgb,var(--bg) 62%,transparent);-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);z-index:9;opacity:0;visibility:hidden;transition:opacity .3s,visibility .3s}
+#loader.show{opacity:1;visibility:visible}
+.spinner{display:grid;width:12rem;height:12rem}
+.spinner svg{grid-area:1/1;width:100%;height:100%}
+.spinner .ring{animation:spin 2s linear infinite;will-change:transform}
+@keyframes spin{to{transform:rotate(360deg)}}
+dialog.ask{width:min(90vw,24rem);border:1px solid var(--line);border-radius:1.3rem;padding:1.4rem;background:var(--bg);color:var(--ink);text-align:center;box-shadow:0 20px 50px #0006}
+dialog.ask::backdrop{background:#03101f99;backdrop-filter:blur(4px)}
+dialog.ask[open]{animation:pop .22s ease}
+dialog.ask p{white-space:pre-line;font-weight:700;margin-top:0}
+dialog.ask .row{justify-content:center}
+dialog.ask button{flex:1}
+@keyframes pop{from{opacity:0;transform:scale(.92)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* قائمة النقاط الثلاث وطي البطاقة */
+.card{position:relative}
+details>summary{list-style:none;cursor:pointer}
+details>summary::-webkit-details-marker{display:none}
+.menu{position:absolute;left:.5rem;top:.4rem;z-index:2}
+.menu[open]{z-index:6}
+.menu>summary{width:2.6rem;text-align:center;font-size:1.8rem;font-weight:700}
+.menu-list{position:absolute;left:0;min-width:13rem;padding:.3rem;background:var(--bg);border:1px solid var(--line);border-radius:.9rem;box-shadow:0 12px 30px #0006}
+.menu-list button,.menu-list button:active{display:block;width:100%;margin:0;text-align:start;background:none;border:0;box-shadow:none;transform:none;color:var(--ink)}
+.menu-list button.bad{color:var(--bad)}
+.fold>summary{display:flex;justify-content:space-between;align-items:center;gap:.6rem;font-weight:700}
+.card>.fold>summary{padding-left:3rem}
+.fold>summary::after{content:"";flex:none;width:.6rem;height:.6rem;margin:0 .4rem;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(135deg);transition:transform .2s}
+.fold[open]>summary::after{transform:rotate(45deg)}
+
+.student-header > div > :first-child:not(h2):not(#name) {
+  font-size: 1.40rem;
+  font-weight: 700;
+  line-height: 0.5;
+  margin-bottom: .15rem;
+}
+.bell{position:absolute;left:3.3rem;top:1.05rem;width:1.5rem;height:1.5rem;color:var(--hi)}

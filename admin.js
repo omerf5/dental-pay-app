@@ -1,0 +1,435 @@
+const $ = id => document.getElementById(id);
+const say = text => { $('msg').className = /✅|تمت|جارٍ|تم التأجيل/.test(text) ? 'box' : 'box bad'; $('msg').textContent = text; $('msg').hidden = false; $('msg').scrollIntoView({ block: 'nearest' }); };
+const esc = t => String(t).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
+const money = n => '\u2066' + Number(n).toLocaleString('en') + ' SDG\u2069';
+const labels = { postponed: 'مؤجل', pending: 'قيد المراجعة', approved: 'تم الدفع ✅', rejected: 'مرفوض' };
+
+let students = [], claims = [], pays = [], userId;
+let emails = new Map(), pushOn = new Set();
+let openClaim = null, filter = 'all', isMain = false, editId = null;
+// المطالبة لا تشمل من أضيف بعدها
+const applies = (s, c) => new Date(c.created_at) >= new Date(s.created_at);
+const sum = list => list.reduce((t, x) => t + Number(x), 0);
+
+// Supabase يعيد 1000 صف كحد أقصى، لذلك نقرأ على دفعات
+async function fetchAll(table) {
+  const rows = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from(table).select('*').order('id').range(from, from + 999);
+    if (error) throw error;
+    rows.push(...data);
+    if (data.length < 1000) return rows;
+  }
+}
+
+async function load() {
+  try {
+    [students, claims, pays] = await Promise.all(['students', 'claims', 'payments'].map(fetchAll));
+    students = students.filter(s => s.active).sort((a, b) => a.full_name.localeCompare(b.full_name, 'ar'));
+    const mails = await db.rpc('student_emails');
+    pushOn = new Set((await db.rpc('push_students')).data || []);
+    emails = new Map((mails.data || []).map(x => [x.student_id, x.email]));
+    showClaims();
+    showStudents();
+    await showPending();
+  } catch (err) {
+    say('خطأ: ' + err.message);
+  }
+}
+
+const payOf = (s, c) => pays.find(p => p.student_id === s.id && p.claim_id === c.id);
+const student = id => students.find(s => s.id === id);
+const claim = id => claims.find(c => c.id === id);
+const nameOf = p => student(p.student_id)?.full_name || 'طالب موقوف';
+
+async function showPending() {
+  const list = pays.filter(p => p.status === 'pending').sort((a, b) => a.updated_at.localeCompare(b.updated_at));
+  $('badge').textContent = list.length ? `(${list.length})` : '';
+  const cards = await Promise.all(list.map(async (p, i) => {
+    const img = await db.storage.from('receipts').createSignedUrl(p.receipt_path, 3600);
+    const url = img.data?.signedUrl;
+    const c = claim(p.claim_id);
+    const same = pays.filter(x => x.id !== p.id && x.ref === p.ref && ['pending', 'approved'].includes(x.status));
+    return `<div class="box card">
+      ${isMain ? menu(`<button type="button" data-fix="${p.id}">تعديل</button><button type="button" class="bad" data-drop="${p.id}">حذف</button>`) : ''}
+      <b>${i + 1}. ${esc(nameOf(p))}</b>
+      <div class="mute">${esc(c.reason)} | ${money(c.amount)}</div>
+      <div class="total">${esc(p.ref)}</div>
+      ${same.length ? `<div class="box warn">تحذير: نفس الرقم موجود عند: ${esc(same.map(nameOf).join('، '))}</div>` : ''}
+      ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt="إشعار الدفع" style="max-width:100%;max-height:22rem"></a>` : '<div class="bad">تعذر عرض الصورة</div>'}
+      <input id="why${p.id}" placeholder="سبب الرفض (عند الرفض)">
+      ${isMain ? `<div class="row"><button type="button" class="go" data-ok="${p.id}">تم الدفع</button>
+      <button type="button" data-no="${p.id}">رفض</button></div>` : '<div class="wait">بانتظار مراجعة المشرف الرئيسي</div>'}
+    </div>`;
+  }));
+  $('pending').innerHTML = cards.join('') || '<div class="box mute">لا توجد طلبات تنتظر المراجعة.</div>';
+}
+
+const menu = items => `<details class="menu"><summary aria-label="خيارات">⋮</summary><div class="menu-list">${items}</div></details>`;
+
+function showClaims() {
+  const line = (name, value) => value ? `<div><span class="mute">${name}:</span> <b>${value}</b></div>` : '';
+  $('claimList').innerHTML = claims.map((c, i) => `<div class="box card">
+      ${menu(`<button type="button" data-info="${c.id}">معلومات المطالبة</button>
+        <button type="button" data-edit="${c.id}">تعديل</button>
+        <button type="button" class="bad" data-del="${c.id}">حذف</button>`)}
+      <details class="fold" open><summary>${i + 1}. ${esc(c.reason)}</summary>
+      ${line('المبلغ', money(c.amount))}
+      ${line('رقم الحساب', esc(c.pay_details))}${line('اسم الحساب', esc(c.account_name || ''))}
+      ${line('نوع الحساب', esc(c.account_type || ''))}${line('آخر موعد', c.due_date || '')}
+      <button type="button" data-claim="${c.id}">عرض القائمة</button>
+      </details></div>`).reverse().join('') || '<div class="box mute">لا توجد مطالبات.</div>';
+  $('claimsHome').hidden = openClaim !== null;
+  $('claimView').hidden = openClaim === null;
+  if (openClaim !== null) showClaimRows();
+}
+
+function showClaimRows() {
+  const c = claim(openClaim), q = $('claimSearch').value.trim();
+  const all = students.filter(s => applies(s, c)).map(s => ({ s, status: payOf(s, c)?.status }));
+  const paid = all.filter(x => x.status === 'approved').length;
+  $('summary').innerHTML = `<b>${esc(c.reason)}</b> | ${money(c.amount)}<div class="mute">دفع: ${paid} | لم يدفع: ${all.length - paid} | المحصّل: ${money(paid * c.amount)}</div>`;
+  const shown = all.filter(x => x.s.full_name.includes(q) && (
+    filter === 'all' || (filter === 'paid' && x.status === 'approved') ||
+    (filter === 'unpaid' && x.status !== 'approved') || (filter === 'postponed' && x.status === 'postponed')));
+  $('claimRows').innerHTML = shown.map((x, i) => `<div class="box row">
+    <span>${i + 1}. ${esc(x.s.full_name)}</span><span class="${x.status === 'approved' ? 'ok' : x.status === 'pending' || x.status === 'postponed' ? 'wait' : 'bad'}">${labels[x.status] || 'لم يدفع'}</span></div>`).join('')
+    || '<div class="mute">لا توجد نتائج.</div>';
+  for (const b of $('filters').children) b.className = b.dataset.f === filter ? 'on' : '';
+}
+
+// جرس الإشعارات: مشطوب إذا لم يفعّلها الطالب
+const bell = on => {
+  const label = on ? 'الإشعارات مفعلة' : 'الإشعارات غير مفعلة';
+  return `<svg class="bell" role="img" aria-label="${label}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><title>${label}</title><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 8H4c0-1 2-2 2-8M10 21h4"/>${on ? '' : '<path d="M3 3l18 18"/>'}</svg>`;
+};
+
+function showStudents() {
+  const q = $('search').value.trim();
+  $('rows').innerHTML = `<div class="mute">العدد الكلي: ${students.length}</div>` + students.map((s, i) => {
+    const unpaid = claims.filter(c => applies(s, c) && payOf(s, c)?.status !== 'approved');
+    const late = unpaid.some(c => payOf(s, c)?.status !== 'pending' && Date.now() - new Date(c.created_at) > 30 * 864e5);
+    const owed = sum(unpaid.map(c => c.amount));
+    return s.full_name.includes(q) ? `<div class="box card">
+      ${menu(`${s.user_id ? `<button type="button" data-reset="${s.id}">كلمة سر مؤقتة</button>`
+        : `<button type="button" data-copy="${esc(s.activation_code)}">نسخ رمز التفعيل</button>`}
+        <button type="button" data-rename="${s.id}">تعديل</button>
+        <button type="button" class="bad" data-remove="${s.id}">حذف</button>`)}
+      ${bell(pushOn.has(s.id))}
+      <div style="padding-left:5.5rem"><b>${i + 1}. ${esc(s.full_name)}</b> ${late ? '<b class="bad">متأخر شهراً</b>' : ''}</div>
+      <div class="mute">${s.user_id ? esc(emails.get(s.id) || '') : 'لم يفعّل | الرمز: ' + esc(s.activation_code)}</div>
+      <div>${owed ? 'عليه ' + money(owed) : 'لا شيء عليه ✅'}</div></div>` : '';
+  }).join('');
+}
+
+// نافذة إدخال قيمة واحدة
+function prompted(title, value) {
+  return new Promise(done => {
+    const box = document.createElement('dialog');
+    box.className = 'ask';
+    box.innerHTML = '<p></p><input><div class="row"><button type="button" class="go" value="yes">حفظ</button><button type="button" value="no">إلغاء</button></div>';
+    box.querySelector('p').textContent = title;
+    box.querySelector('input').value = value;
+    box.onclick = e => { const b = e.target.closest('button'); if (b) box.close(b.value); };
+    box.onclose = () => { box.remove(); done(box.returnValue === 'yes' ? box.querySelector('input').value.trim() : null); };
+    document.body.append(box);
+    box.showModal();
+  });
+}
+
+async function finish(request, message) {
+  const { data, error } = await request.select();
+  if (error) return say('خطأ: ' + error.message);
+  say(data.length ? message : 'لم يتغير شيء، قد لا تملك الصلاحية.');
+  load();
+}
+
+async function renameStudent(s) {
+  const name = await prompted('تعديل اسم الطالب', s.full_name);
+  if (!name || name === s.full_name || !await ask(`تغيير الاسم إلى "${name}"؟`)) return;
+  await finish(db.from('students').update({ full_name: name }).eq('id', s.id), 'تم حفظ الاسم ✅');
+}
+
+async function removeStudent(s) {
+  if (!await ask(`حذف الطالب "${s.full_name}"؟`)) return;
+  // من له سجل دفع يُوقف حسابه حتى لا يضيع السجل
+  const keep = pays.some(p => p.student_id === s.id);
+  const table = db.from('students');
+  await finish((keep ? table.update({ active: false }) : table.delete()).eq('id', s.id), 'تم حذف الطالب ✅');
+}
+
+async function editRequest(p) {
+  const ref = await prompted('تعديل رقم العملية (6 أرقام)', p.ref);
+  if (ref === null || ref === p.ref) return;
+  if (!/^[0-9]{6}$/.test(ref)) return say('خطأ: اكتب 6 أرقام.');
+  if (!await ask(`تغيير رقم العملية إلى ${ref}؟`)) return;
+  await finish(db.from('payments').update({ ref }).eq('id', p.id).eq('status', 'pending'), 'تم التعديل ✅');
+}
+
+async function removeRequest(p) {
+  if (!await ask(`حذف طلب ${nameOf(p)}؟\nيستطيع الطالب إرساله من جديد.`)) return;
+  await finish(db.from('payments').delete().eq('id', p.id).eq('status', 'pending'), 'تم حذف الطلب ✅');
+}
+
+function claimInfo(c) {
+  const list = students.filter(s => applies(s, c));
+  const paid = list.filter(s => payOf(s, c)?.status === 'approved').length;
+  const box = document.createElement('dialog');
+  box.className = 'ask';
+  box.innerHTML = `<h2>${esc(c.reason)}</h2><div>تاريخ الإنشاء: <b>${c.created_at.slice(0, 10)}</b></div>
+    <div>المطلوب: <b>${money(list.length * c.amount)}</b></div><div class="ok">المحصّل: ${money(paid * c.amount)}</div>
+    <div class="bad">المتبقي: ${money((list.length - paid) * c.amount)}</div><div class="mute">دفع ${paid} من ${list.length}</div>
+    <button type="button">إغلاق</button>`;
+  box.querySelector('button').onclick = () => box.close();
+  box.onclose = () => box.remove();
+  document.body.append(box);
+  box.showModal();
+}
+
+document.addEventListener('click', async e => {
+  // إغلاق القوائم المفتوحة
+  document.querySelectorAll('.menu[open]').forEach(m => { if (!m.contains(e.target) || e.target.closest('button')) m.open = false; });
+  const button = e.target.closest('button');
+  if (!button) return;
+  const d = button.dataset;
+  if (d.tab) {
+    for (const b of $('tabs').children) b.className = b === button ? 'on' : '';
+    for (const id of ['pending', 'claims', 'students']) $(id).hidden = id !== d.tab;
+    $('msg').hidden = true;
+  } else if (d.toggle === 'form') openForm(null, !$('form').hidden);
+  else if (d.toggle) $(d.toggle).hidden = !$(d.toggle).hidden;
+  else if (d.menu) $(d.menu).hidden = !$(d.menu).hidden;
+  else if (d.edit) openForm(claim(Number(d.edit)));
+  else if (d.reset) await resetPassword(student(d.reset));
+  else if (d.info) claimInfo(claim(Number(d.info)));
+  else if (d.rename) await renameStudent(student(d.rename));
+  else if (d.remove) await removeStudent(student(d.remove));
+  else if (d.fix) await editRequest(pays.find(p => p.id === Number(d.fix)));
+  else if (d.drop) await removeRequest(pays.find(p => p.id === Number(d.drop)));
+  else if (d.del) await removeClaim(claim(Number(d.del)));
+  else if (button.id === 'more') await cleanReceipts();
+  else if (button.id === 'csvClaim') exportClaim();
+  else if (button.id === 'csvAll') exportStudents();
+  else if (d.claim) { openClaim = Number(d.claim); filter = 'all'; $('claimSearch').value = ''; showClaims(); }
+  else if (button.id === 'back') { openClaim = null; showClaims(); }
+  else if (d.f) { filter = d.f; showClaimRows(); }
+  else if (d.ok || d.no) await review(button, Number(d.ok || d.no), Boolean(d.ok));
+});
+
+async function review(button, id, ok) {
+  const p = pays.find(x => x.id === id), reason = $('why' + id).value.trim();
+  if (!ok && !reason) return say('اكتب سبب الرفض أولاً.');
+  if (!await ask(ok ? `هل تأكدت من وصول المبلغ من ${nameOf(p)}؟` : `رفض طلب ${nameOf(p)}؟\nالسبب: ${reason}`)) return;
+  button.disabled = true;
+  const now = new Date().toISOString();
+  const { data, error } = await db.from('payments').update({
+    status: ok ? 'approved' : 'rejected', reject_reason: ok ? null : reason,
+    reviewed_by: userId, reviewed_at: now, updated_at: now
+  }).eq('id', id).eq('status', 'pending').select();
+  if (error) say('خطأ: ' + error.message);
+  else if (!data.length) say('هذا الطلب تمت مراجعته من قبل.');
+  else say(ok ? 'تمت الموافقة ✅' : 'تم رفض الطلب.');
+  load();
+}
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const row = { reason: $('reason').value.trim(), amount: $('amount').value, pay_details: $('details').value.trim(),
+    account_name: $('holder').value.trim(), account_type: $('type').value.trim(), due_date: $('due').value || null };
+  if (!await ask(`${editId ? 'حفظ التعديل؟' : 'نشر هذه المطالبة لكل الطلاب؟'}\n${row.reason}\n${money(row.amount)}\n${row.pay_details}`)) return;
+  $('send').disabled = true;
+  const { error } = editId ? await db.from('claims').update(row).eq('id', editId) : await db.from('claims').insert(row);
+  $('send').disabled = false;
+  if (error) return say('خطأ: ' + error.message);
+  e.target.reset();
+  e.target.hidden = true;
+  say(editId ? 'تم حفظ التعديل ✅' : 'نُشرت المطالبة ✅');
+  editId = null;
+  load();
+};
+
+function openForm(c, close = false) {
+  const form = $('form'), last = claims[claims.length - 1];
+  form.reset();
+  editId = c?.id ?? null;
+  form.hidden = close;
+  const source = c || last;
+  $('details').value = source?.pay_details || '';
+  $('holder').value = source?.account_name || '';
+  $('type').value = source?.account_type || '';
+  $('details').readOnly = $('holder').readOnly = $('type').readOnly = !isMain;
+  if (c) { $('reason').value = c.reason; $('amount').value = c.amount; $('due').value = c.due_date || ''; }
+  $('send').textContent = c ? 'حفظ التعديل' : 'نشر المطالبة';
+  if (!close) form.scrollIntoView({ block: 'nearest' });
+}
+
+async function removeClaim(c) {
+  if (!await ask(`حذف المطالبة "${c.reason}"؟\nلا يمكن التراجع.`)) return;
+  const { error } = await db.from('claims').delete().eq('id', c.id);
+  if (error) return say('خطأ: ' + error.message);
+  say('تم حذف المطالبة ✅');
+  load();
+}
+
+// المساحة وحذف صور الدفعات المقبولة الأقدم من شهر
+async function cleanReceipts() {
+  const { data, error } = await db.rpc('receipts_usage');
+  if (error) return say('خطأ: ' + error.message);
+  const old = pays.filter(p => p.status === 'approved' && p.receipt_path && Date.now() - new Date(p.reviewed_at) > 30 * 864e5).slice(0, 100);
+  const info = `المساحة المستخدمة: ${(data[0].bytes / 1048576).toFixed(1)} من 1024 ميجابايت\nعدد الصور: ${data[0].files}\nصور مقبولة أقدم من شهر: ${old.length}`;
+  if (!await ask(info + (old.length ? '\n\nحذف هذه الصور؟ يبقى سجل الدفع.' : '\n\nلا توجد صور قديمة للحذف.'), old.length ? 'حذف' : null)) return;
+  if (!old.length) return;
+  const removed = await db.storage.from('receipts').remove(old.map(p => p.receipt_path));
+  if (removed.error) return say('خطأ: ' + removed.error.message);
+  const marked = await db.rpc('receipts_removed', { p_ids: old.map(p => p.id) });
+  if (marked.error) return say('خطأ: ' + marked.error.message);
+  say('تم حذف الصور القديمة ✅');
+  load();
+}
+
+async function resetPassword(s) {
+  if (!await ask(`إنشاء كلمة سر مؤقتة لـ ${s.full_name}؟\nكلمته الحالية لن تعمل بعدها.`)) return;
+  loader(true);
+  const { data, error } = await db.functions.invoke('reset-password', { body: { student_id: s.id } });
+  loader(false);
+  if (error) {
+    const details = await error.context?.json?.().catch(() => null);
+    return say('خطأ: ' + (details?.error || error.message));
+  }
+  const box = document.createElement('dialog');
+  box.className = 'ask';
+  box.innerHTML = `<p></p><div class="total" dir="ltr">${esc(data.password)}</div>
+    <div class="row"><button type="button" class="go" data-copy="${esc(data.password)}">نسخ</button><button type="button" id="closePass">إغلاق</button></div>`;
+  box.querySelector('p').textContent = `كلمة السر المؤقتة لـ ${s.full_name}\nأرسلها له في رسالة خاصة، فلن تظهر مرة أخرى.`;
+  box.querySelector('#closePass').onclick = () => box.close();
+  box.onclose = () => box.remove();
+  document.body.append(box);
+  box.showModal();
+}
+
+// ملف يفتح في Excel
+function download(name, rows) {
+  const csv = rows.map(r => r.map(v => `"${String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
+  link.download = name;
+  link.click();
+}
+
+function exportClaim() {
+  const c = claim(openClaim);
+  download('claim.csv', [['الاسم', 'السبب', 'المبلغ', 'الحالة', 'رقم العملية', 'تاريخ المراجعة'],
+    ...students.filter(s => applies(s, c)).map(s => {
+      const p = payOf(s, c);
+      return [s.full_name, c.reason, c.amount, labels[p?.status] || 'لم يدفع', p?.ref || '', p?.reviewed_at?.slice(0, 10) || ''];
+    })]);
+}
+
+function exportStudents() {
+  download('students.csv', [['الاسم', 'المطلوب', 'المدفوع', 'المتبقي'], ...students.map(s => {
+    const mine = claims.filter(c => applies(s, c));
+    const need = sum(mine.map(c => c.amount));
+    const paid = sum(mine.filter(c => payOf(s, c)?.status === 'approved').map(c => c.amount));
+    return [s.full_name, need, paid, need - paid];
+  })]);
+}
+
+$('addNames').onclick = async () => {
+  const names = [...new Set($('names').value.split('\n').map(n => n.trim().replace(/\s+/g, ' ')).filter(Boolean))];
+  const fresh = names.filter(n => !students.some(s => s.full_name === n));
+  if (!fresh.length) return say('لا توجد أسماء جديدة.');
+  if (!await ask(`إضافة ${fresh.length} طالب؟`)) return;
+  $('addNames').disabled = true;
+  const { error } = await db.from('students').insert(fresh.map(full_name => ({ full_name })));
+  $('addNames').disabled = false;
+  if (error) return say(error.code === '23505' ? 'تشابه رمزان بالصدفة، اضغط إضافة مرة أخرى.' : 'خطأ: ' + error.message);
+  $('names').value = '';
+  say('أُضيف الطلاب ✅');
+  load();
+};
+
+$('search').oninput = showStudents;
+$('claimSearch').oninput = showClaimRows;
+$('out').onclick = async () => {
+  await db.auth.signOut();
+  location.replace('index.html');
+};
+
+// غير المشرف يعود لصفحة الدخول
+async function start() {
+  loader(true);
+  const { data, error } = await db.from('admins').select('user_id, is_main').maybeSingle();
+  if (error || !data) return location.replace('index.html');
+  userId = data.user_id;
+  isMain = data.is_main;
+  await load();
+  loader(false);
+}
+start();
+
+// ===== الإعدادات: تغيير كلمة السر =====
+function openSettings(forced = false) {
+  const box = document.createElement('dialog');
+  box.className = 'ask';
+  box.style.maxHeight = '90vh';
+  const pass = (id, hint) => `<input id="${id}" type="password" placeholder="${hint}" autocomplete="${id === 'oldPass' ? 'current-password' : 'new-password'}">`;
+  box.innerHTML = `<div id="note" class="status" role="status"></div>
+    <h2>تغيير كلمة السر</h2>
+    ${pass('oldPass', 'كلمة السر الحالية')}${pass('new1', 'كلمة السر الجديدة')}${pass('new2', 'أعد كتابة الجديدة')}
+    <button type="button" class="go" id="savePass">حفظ كلمة السر</button>
+    <hr><button type="button" id="closeSet">إغلاق</button>`;
+  document.body.append(box);
+  const val = id => box.querySelector('#' + id).value;
+  const note = (text, good) => {
+    const n = box.querySelector('#note');
+    n.textContent = text;
+    n.className = 'status ' + (good ? 'ok' : 'bad');
+    n.scrollIntoView({ block: 'nearest' });
+  };
+
+  async function change(current, update, question) {
+    // التأكد من كلمة السر الحالية قبل أي تغيير
+    const { data: { user } } = await db.auth.getUser();
+    const check = await db.auth.signInWithPassword({ email: user.email, password: current });
+    if (check.error) return note('كلمة السر الحالية غير صحيحة.');
+    if (!await ask(question)) return;
+    const { data, error } = await db.auth.updateUser(update);
+    if (error) return note('خطأ: ' + error.message);
+    box.querySelectorAll('input').forEach(i => i.value = '');
+    note('تم الحفظ ✅', true);
+    if (forced) {
+      await db.rpc('password_changed');
+      forced = false;
+      box.querySelector('#closeSet').hidden = false;
+    }
+  }
+
+  box.querySelector('#savePass').onclick = () => {
+    if (val('new1').length < 8) return note('كلمة السر الجديدة 8 خانات على الأقل.');
+    if (val('new1') !== val('new2')) return note('كلمتا السر الجديدتان غير متطابقتين.');
+    change(val('oldPass'), { password: val('new1') }, 'تغيير كلمة السر؟');
+  };
+  box.querySelector('#closeSet').onclick = () => box.close();
+  box.onclose = () => box.remove();
+  box.showModal();
+  if (forced) {
+    box.querySelector('#closeSet').hidden = true;
+    box.oncancel = e => { if (forced) e.preventDefault(); };
+    note('كلمة سرك مؤقتة. اكتبها في "الحالية"، ثم اختر كلمة جديدة.');
+  }
+}
+
+const title = document.querySelector('main h1');
+const outBtn = $('out');
+const settingsButton = document.createElement('button');
+settingsButton.type = 'button';
+settingsButton.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 2h3.4l.5 2.600 1.6.700 2.2-1.500 2.400 2.400-1.500 2.200.700 1.600 2.600.500v3.400l-2.600.500-.700 1.600 1.500 2.200-2.400 2.400-2.200-1.500-1.600.700-.500 2.600h-3.400l-.500-2.600-1.600-.700-2.200 1.500-2.400-2.400 1.500-2.200-.700-1.600-2.600-.500v-3.400l2.600-.500.700-1.600-1.500-2.200 2.400-2.400 2.200 1.500 1.600-.700zM12 15.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7z"/></svg>الإعدادات';
+settingsButton.onclick = () => openSettings();
+
+if (title && outBtn) {
+  title.classList.add('admin-title');
+  const topBar = document.createElement('div');
+  topBar.className = 'admin-top-bar';
+  title.before(topBar);
+  topBar.append(outBtn, settingsButton);
+}
