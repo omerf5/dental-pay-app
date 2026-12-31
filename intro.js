@@ -46,5 +46,5 @@
     setTimeout(() => box.remove(), 700);
   };
   box.onclick = close;
-  setTimeout(close, 3200);
+  setTimeout(close, 4200);
 })();
