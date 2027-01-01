@@ -57,7 +57,7 @@ async function load() {
       <input type="file" accept="image/*" id="file${c.id}" data-preview="img${c.id}" hidden>
       <button type="button" data-pick="file${c.id}" style="width:100%"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-inline-end:.4rem"><path d="M4 8h3l2-3h6l2 3h3v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/></svg>إضافة صورة الإشعار</button>
       <img id="img${c.id}" alt="معاينة الإشعار" hidden style="max-width:100%;max-height:20rem;border-radius:.8rem">
-      <div class="row"><button class="go" data-send="${c.id}">إرسال الإشعار</button></div>` : ''}
+      <div class="row"><button class="go" data-send="${c.id}" style="width:100%">إرسال الإشعار</button></div>` : ''}
     </details>`;
   }).join('') || '<div class="box mute">لا يوجد شيء هنا.</div>';
 }
