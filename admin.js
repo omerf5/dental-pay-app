@@ -9,7 +9,12 @@ let students = [], claims = [], pays = [], userId;
 let emails = new Map(), pushOn = new Set();
 let openClaim = null, filter = 'all', isMain = false, editId = null;
 // المطالبة لا تشمل من أضيف بعدها
-const applies = (s, c) => new Date(c.created_at) >= new Date(s.created_at);
+// ومطالبة سابقة تشمله إذا اختارها المشرف
+let joined = new Map();
+const memberKey = (s, c) => s.id + ':' + c.id;
+const older = (s, c) => new Date(c.created_at) < new Date(s.created_at);
+const applies = (s, c) => !older(s, c) || joined.has(memberKey(s, c));
+const since = (s, c) => joined.get(memberKey(s, c)) || c.created_at;
 const sum = list => list.reduce((t, x) => t + Number(x), 0);
 
 // Supabase يعيد 1000 صف كحد أقصى، لذلك نقرأ على دفعات
@@ -26,6 +31,14 @@ async function fetchAll(table) {
 async function load() {
   try {
     [students, claims, pays] = await Promise.all(['students', 'claims', 'payments'].map(fetchAll));
+    const members = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await db.from('claim_members').select('*').order('student_id').order('claim_id').range(from, from + 999);
+      if (error) throw error;
+      members.push(...data);
+      if (data.length < 1000) break;
+    }
+    joined = new Map(members.map(m => [m.student_id + ':' + m.claim_id, m.added_at]));
     archived = claims.filter(c => c.deleted_at);
     claims = claims.filter(c => !c.deleted_at);
     students = students.filter(s => s.active).sort((a, b) => a.full_name.localeCompare(b.full_name, 'ar'));
@@ -130,12 +143,13 @@ function showStudents() {
   const q = $('search').value.trim();
   $('rows').innerHTML = `<div class="mute">العدد الكلي: ${students.length}</div>` + students.map((s, i) => {
     const unpaid = claims.filter(c => applies(s, c) && payOf(s, c)?.status !== 'approved');
-    const late = unpaid.some(c => payOf(s, c)?.status !== 'pending' && Date.now() - new Date(c.created_at) > 30 * 864e5);
+    const late = unpaid.some(c => payOf(s, c)?.status !== 'pending' && Date.now() - new Date(since(s, c)) > 30 * 864e5);
     const owed = sum(unpaid.map(c => payOf(s, c).left));
     return s.full_name.includes(q) ? `<div class="box card">
       ${menu(`${s.user_id ? `<button type="button" data-reset="${s.id}">كلمة سر مؤقتة</button>`
         : `<button type="button" data-copy="${esc(s.activation_code)}">نسخ رمز التفعيل</button>`}
         <button type="button" data-rename="${s.id}">تعديل</button>
+        ${claims.some(c => older(s, c)) ? `<button type="button" data-prior="${s.id}">المطالبات السابقة</button>` : ''}
         <button type="button" class="bad" data-remove="${s.id}">حذف</button>`)}
       ${bell(pushOn.has(s.id))}
       <div style="padding-left:5.5rem"><b>${i + 1}. ${esc(s.full_name)}</b> ${late ? '<b class="bad">متأخر شهراً</b>' : ''}</div>
@@ -232,6 +246,7 @@ document.addEventListener('click', async e => {
   else if (d.edit) openForm(claim(Number(d.edit)));
   else if (d.reset) await resetPassword(student(d.reset));
   else if (d.info) claimInfo(claim(Number(d.info)));
+  else if (d.prior) await choosePrior([student(d.prior)]);
   else if (d.rename) await renameStudent(student(d.rename));
   else if (d.remove) await removeStudent(student(d.remove));
   else if (d.fix) await editRequest(pays.find(p => p.id === Number(d.fix)));
@@ -376,12 +391,13 @@ $('addNames').onclick = async () => {
   if (!fresh.length) return say('لا توجد أسماء جديدة.');
   if (!await ask(`إضافة ${fresh.length} طالب؟`)) return;
   $('addNames').disabled = true;
-  const { error } = await db.from('students').insert(fresh.map(full_name => ({ full_name })));
+  const { data, error } = await db.from('students').insert(fresh.map(full_name => ({ full_name }))).select('id');
   $('addNames').disabled = false;
   if (error) return say(error.code === '23505' ? 'تشابه رمزان بالصدفة، اضغط إضافة مرة أخرى.' : 'خطأ: ' + error.message);
   $('names').value = '';
   say('أُضيف الطلاب ✅');
-  load();
+  await load();
+  await choosePrior(data.map(x => student(x.id)).filter(Boolean));
 };
 
 $('search').oninput = showStudents;
@@ -555,3 +571,71 @@ showClaims = function () {
     group.append(restore, remove);
   }
 };
+
+// ===== اختيار المطالبات السابقة للطالب =====
+const priorStyle = document.createElement('style');
+priorStyle.textContent = `
+  .prior{display:flex;align-items:center;gap:.6rem;text-align:start;padding:.6rem 0;border-bottom:1px solid #8884;cursor:pointer}
+  .prior span:first-child{flex:1}
+  .prior input{position:absolute;opacity:0;width:1px;height:1px}
+  .prior i{flex:none;display:grid;place-items:center;width:1.8rem;height:1.8rem;border:2px solid var(--hi);border-radius:.4rem}
+  .prior i svg{visibility:hidden}
+  .prior input:checked+i{border-color:var(--ok)}
+  .prior input:checked+i svg{visibility:visible}
+  .prior input:focus-visible+i{outline:3px solid var(--hi)}
+  .prior input:disabled+i{opacity:.5}
+`;
+document.head.append(priorStyle);
+
+function choosePrior(list) {
+  const items = claims.filter(c => list.some(s => older(s, c)))
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  if (!items.length) return;
+  const has = c => list.every(s => applies(s, c));
+  // من أرسل دفعاً على مطالبة لا يمكن إعفاؤه منها
+  const locked = c => list.some(s => pays.some(p => p.student_id === s.id && p.claim_id === c.id && ['pending', 'approved'].includes(p.status)));
+  const box = document.createElement('dialog');
+  box.className = 'ask';
+  box.style.maxHeight = '90vh';
+  box.innerHTML = `<h2>اختر المطالبات التي يدفعها ${list.length > 1 ? 'الطلاب الجدد' : 'الطالب'}</h2>
+    <p class="mute"></p><button type="button" id="allPrior">تحديد الكل</button>
+    ${items.map((c, i) => `<label class="prior"><span>${i + 1}. ${esc(c.reason)}<br><b>${money(c.amount)}</b></span>
+      <input type="checkbox" value="${c.id}" ${has(c) ? 'checked' : ''} ${has(c) && locked(c) ? 'disabled' : ''}>
+      <i><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="var(--ok)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5"/></svg></i></label>`).join('')}
+    <div id="priorTotal"></div>
+    <div class="row"><button type="button" class="go" id="savePrior">حفظ</button><button type="button" id="closePrior">إلغاء</button></div>`;
+  box.querySelector('p').textContent = list.map(s => s.full_name).join('، ');
+  const checks = [...box.querySelectorAll('input')];
+  const total = () => box.querySelector('#priorTotal').textContent =
+    'المجموع على كل طالب: ' + money(sum(items.filter((c, i) => checks[i].checked).map(c => c.amount)));
+  box.onchange = total;
+  box.querySelector('#allPrior').onclick = () => {
+    const open = checks.filter(x => !x.disabled), value = !open.every(x => x.checked);
+    open.forEach(x => x.checked = value);
+    total();
+  };
+  box.querySelector('#closePrior').onclick = () => box.close();
+  box.querySelector('#savePrior').onclick = async () => {
+    const add = [], drop = [];
+    items.forEach((c, i) => list.forEach(s => {
+      if (!older(s, c) || checks[i].disabled) return;
+      const chosen = joined.has(memberKey(s, c));
+      if (checks[i].checked && !chosen) add.push({ student_id: s.id, claim_id: c.id });
+      if (!checks[i].checked && chosen) drop.push({ student_id: s.id, claim_id: c.id });
+    }));
+    box.querySelector('#savePrior').disabled = true;
+    let error = null;
+    if (add.length) ({ error } = await db.from('claim_members').insert(add));
+    for (const m of drop) if (!error) ({ error } = await db.from('claim_members').delete().match(m));
+    box.close();
+    if (error) return say('خطأ: ' + error.message);
+    say('تم حفظ المطالبات ✅');
+    load();
+  };
+  return new Promise(done => {
+    box.onclose = () => { box.remove(); done(); };
+    document.body.append(box);
+    total();
+    box.showModal();
+  });
+}

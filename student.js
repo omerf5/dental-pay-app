@@ -12,11 +12,12 @@ let userId, view = 'due';
 let rest = new Map();
 
 async function load() {
-  const [claims, pays] = await Promise.all([
+  const [claims, pays, members] = await Promise.all([
     db.from('claims').select('*').order('id', { ascending: false }),
-    db.from('payments').select('*').order('id')
+    db.from('payments').select('*').order('id'),
+    db.from('claim_members').select('claim_id, added_at')
   ]);
-  const error = claims.error || pays.error;
+  const error = claims.error || pays.error || members.error;
   if (error) return say('خطأ: ' + error.message);
 
   const list = claims.data.filter(c => !c.deleted_at).map(c => {
@@ -29,7 +30,7 @@ async function load() {
   rest = new Map(list.map(x => [x.c.id, x.left]));
   $('total').textContent = money(list.reduce((t, x) => t + x.left, 0));
   $('late').hidden = !list.some(x => x.left > 0 && x.open?.status !== 'pending'
-    && Date.now() - new Date(x.c.created_at) > 30 * 864e5);
+    && Date.now() - new Date(members.data.find(m => m.claim_id === x.c.id)?.added_at || x.c.created_at) > 30 * 864e5);
 
   const field = (name, value, extra = '') => value
     ? `<div class="field"><span class="mute">${name}</span><span class="value"><b>${value}</b>${extra}</span></div>` : '';
