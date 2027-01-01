@@ -2,7 +2,8 @@ const $ = id => document.getElementById(id);
 const say = text => { $('msg').className = /✅|تمت|جارٍ|تم التأجيل/.test(text) ? 'box' : 'box bad'; $('msg').textContent = text; $('msg').hidden = false; $('msg').scrollIntoView({ block: 'nearest' }); };
 const esc = t => String(t).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
 const money = n => '\u2066' + Number(n).toLocaleString('en') + ' SDG\u2069';
-const labels = { postponed: 'مؤجل', pending: 'قيد المراجعة', approved: 'تم الدفع ✅', rejected: 'مرفوض' };
+const labels = { postponed: 'مؤجل', pending: 'قيد المراجعة', approved: 'تم الدفع ✅', rejected: 'مرفوض', partial: 'لم يكتمل' };
+let archived = [];
 
 let students = [], claims = [], pays = [], userId;
 let emails = new Map(), pushOn = new Set();
@@ -25,6 +26,8 @@ async function fetchAll(table) {
 async function load() {
   try {
     [students, claims, pays] = await Promise.all(['students', 'claims', 'payments'].map(fetchAll));
+    archived = claims.filter(c => c.deleted_at);
+    claims = claims.filter(c => !c.deleted_at);
     students = students.filter(s => s.active).sort((a, b) => a.full_name.localeCompare(b.full_name, 'ar'));
     const mails = await db.rpc('student_emails');
     pushOn = new Set((await db.rpc('push_students')).data || []);
@@ -37,13 +40,25 @@ async function load() {
   }
 }
 
-const payOf = (s, c) => pays.find(p => p.student_id === s.id && p.claim_id === c.id);
+// ملخص دفعات الطالب في مطالبة: المدفوع المعتمد والطلب المفتوح
+function payOf(s, c) {
+  const mine = pays.filter(p => p.student_id === s.id && p.claim_id === c.id);
+  const done = mine.filter(p => p.status === 'approved');
+  const paid = sum(done.map(p => p.amount || 0));
+  const open = mine.find(p => p.status !== 'approved');
+  const status = paid >= Number(c.amount) ? 'approved' : open?.status || (paid ? 'partial' : undefined);
+  return { status, paid, left: Math.max(0, c.amount - paid), ref: done.map(p => p.ref).join(' / '),
+    reviewed_at: done.at(-1)?.reviewed_at };
+}
+const paidText = (x, c) => x.status === 'approved'
+  ? 'مكتمل ✅' + (x.paid > c.amount ? ` (زيادة ${money(x.paid - c.amount)})` : '')
+  : [x.paid ? `دفع ${money(x.paid)} من ${money(c.amount)}` : '', x.status === 'partial' ? '' : labels[x.status] || (x.paid ? '' : 'لم يدفع')].filter(Boolean).join(' | ');
 const student = id => students.find(s => s.id === id);
 const claim = id => claims.find(c => c.id === id);
 const nameOf = p => student(p.student_id)?.full_name || 'طالب موقوف';
 
 async function showPending() {
-  const list = pays.filter(p => p.status === 'pending').sort((a, b) => a.updated_at.localeCompare(b.updated_at));
+  const list = pays.filter(p => p.status === 'pending' && claim(p.claim_id)).sort((a, b) => a.updated_at.localeCompare(b.updated_at));
   $('badge').textContent = list.length ? `(${list.length})` : '';
   const cards = await Promise.all(list.map(async (p, i) => {
     const img = await db.storage.from('receipts').createSignedUrl(p.receipt_path, 3600);
@@ -54,6 +69,8 @@ async function showPending() {
       ${isMain ? menu(`<button type="button" data-fix="${p.id}">تعديل</button><button type="button" class="bad" data-drop="${p.id}">حذف</button>`) : ''}
       <b>${i + 1}. ${esc(nameOf(p))}</b>
       <div class="mute">${esc(c.reason)} | ${money(c.amount)}</div>
+      ${student(p.student_id) && payOf(student(p.student_id), c).paid ? `<div>دفع سابقاً ${money(payOf(student(p.student_id), c).paid)} من ${money(c.amount)}</div>` : ''}
+      <label class="mute">المبلغ المحول (صححه إن اختلف)<input id="sum${p.id}" inputmode="decimal" value="${Number(p.amount ?? c.amount)}" ${isMain ? '' : 'readonly'}></label>
       <div class="total">${esc(p.ref)}</div>
       ${same.length ? `<div class="box warn">تحذير: نفس الرقم موجود عند: ${esc(same.map(nameOf).join('، '))}</div>` : ''}
       ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt="إشعار الدفع" style="max-width:100%;max-height:22rem"></a>` : '<div class="bad">تعذر عرض الصورة</div>'}
@@ -68,17 +85,21 @@ async function showPending() {
 const menu = items => `<details class="menu"><summary aria-label="خيارات">⋮</summary><div class="menu-list">${items}</div></details>`;
 
 function showClaims() {
-  const line = (name, value) => value ? `<div><span class="mute">${name}:</span> <b>${value}</b></div>` : '';
-  $('claimList').innerHTML = claims.map((c, i) => `<div class="box card">
+  const field = (name, value, extra = '') => value
+    ? `<div class="field"><span class="mute">${name}</span><span class="value"><b>${value}</b>${extra}</span></div>` : '';
+  $('claimList').innerHTML = (claims.map((c, i) => `<div class="box card">
       ${menu(`<button type="button" data-info="${c.id}">معلومات المطالبة</button>
         <button type="button" data-edit="${c.id}">تعديل</button>
         <button type="button" class="bad" data-del="${c.id}">حذف</button>`)}
       <details class="fold" open><summary>${i + 1}. ${esc(c.reason)}</summary>
-      ${line('المبلغ', money(c.amount))}
-      ${line('رقم الحساب', esc(c.pay_details))}${line('اسم الحساب', esc(c.account_name || ''))}
-      ${line('نوع الحساب', esc(c.account_type || ''))}${line('آخر موعد', c.due_date || '')}
+      ${field('المبلغ', money(c.amount))}
+      ${field('رقم الحساب', esc(c.pay_details), `<button type="button" class="copy-icon" data-clip="${esc(c.pay_details)}" aria-label="نسخ رقم الحساب"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg></button>`)}
+      ${field('اسم الحساب', esc(c.account_name || ''))}
+      ${field('نوع الحساب', esc(c.account_type || ''))}${field('آخر موعد', c.due_date || '')}
       <button type="button" data-claim="${c.id}">عرض القائمة</button>
-      </details></div>`).reverse().join('') || '<div class="box mute">لا توجد مطالبات.</div>';
+      </details></div>`).reverse().join('') || '<div class="box mute">لا توجد مطالبات.</div>')
+    + (archived.length ? `<details class="box"><summary>المحذوفة (${archived.length})</summary>${archived.map(c =>
+      `<div class="field"><span>${esc(c.reason)} | ${money(c.amount)}</span><button type="button" data-restore="${c.id}">استرجاع</button></div>`).join('')}</details>` : '');
   $('claimsHome').hidden = openClaim !== null;
   $('claimView').hidden = openClaim === null;
   if (openClaim !== null) showClaimRows();
@@ -86,14 +107,15 @@ function showClaims() {
 
 function showClaimRows() {
   const c = claim(openClaim), q = $('claimSearch').value.trim();
-  const all = students.filter(s => applies(s, c)).map(s => ({ s, status: payOf(s, c)?.status }));
-  const paid = all.filter(x => x.status === 'approved').length;
-  $('summary').innerHTML = `<b>${esc(c.reason)}</b> | ${money(c.amount)}<div class="mute">دفع: ${paid} | لم يدفع: ${all.length - paid} | المحصّل: ${money(paid * c.amount)}</div>`;
+  if (!c) { openClaim = null; return showClaims(); }
+  const all = students.filter(s => applies(s, c)).map(s => ({ s, ...payOf(s, c) }));
+  const done = all.filter(x => x.status === 'approved').length;
+  $('summary').innerHTML = `<b>${esc(c.reason)}</b> | ${money(c.amount)}<div class="mute">مكتمل: ${done} من ${all.length} | المحصّل: ${money(sum(all.map(x => x.paid)))}</div>`;
   const shown = all.filter(x => x.s.full_name.includes(q) && (
     filter === 'all' || (filter === 'paid' && x.status === 'approved') ||
     (filter === 'unpaid' && x.status !== 'approved') || (filter === 'postponed' && x.status === 'postponed')));
   $('claimRows').innerHTML = shown.map((x, i) => `<div class="box row">
-    <span>${i + 1}. ${esc(x.s.full_name)}</span><span class="${x.status === 'approved' ? 'ok' : x.status === 'pending' || x.status === 'postponed' ? 'wait' : 'bad'}">${labels[x.status] || 'لم يدفع'}</span></div>`).join('')
+    <span>${i + 1}. ${esc(x.s.full_name)}</span><span class="${x.status === 'approved' ? 'ok' : x.status === 'pending' || x.status === 'postponed' ? 'wait' : 'bad'}">${paidText(x, c)}</span></div>`).join('')
     || '<div class="mute">لا توجد نتائج.</div>';
   for (const b of $('filters').children) b.className = b.dataset.f === filter ? 'on' : '';
 }
@@ -109,7 +131,7 @@ function showStudents() {
   $('rows').innerHTML = `<div class="mute">العدد الكلي: ${students.length}</div>` + students.map((s, i) => {
     const unpaid = claims.filter(c => applies(s, c) && payOf(s, c)?.status !== 'approved');
     const late = unpaid.some(c => payOf(s, c)?.status !== 'pending' && Date.now() - new Date(c.created_at) > 30 * 864e5);
-    const owed = sum(unpaid.map(c => c.amount));
+    const owed = sum(unpaid.map(c => payOf(s, c).left));
     return s.full_name.includes(q) ? `<div class="box card">
       ${menu(`${s.user_id ? `<button type="button" data-reset="${s.id}">كلمة سر مؤقتة</button>`
         : `<button type="button" data-copy="${esc(s.activation_code)}">نسخ رمز التفعيل</button>`}
@@ -173,12 +195,14 @@ async function removeRequest(p) {
 
 function claimInfo(c) {
   const list = students.filter(s => applies(s, c));
-  const paid = list.filter(s => payOf(s, c)?.status === 'approved').length;
+  const paid = list.filter(s => payOf(s, c).status === 'approved').length;
+  const got = sum(list.map(s => payOf(s, c).paid));
+  const need = sum(list.map(s => payOf(s, c).left));
   const box = document.createElement('dialog');
   box.className = 'ask';
   box.innerHTML = `<h2>${esc(c.reason)}</h2><div>تاريخ الإنشاء: <b>${c.created_at.slice(0, 10)}</b></div>
-    <div>المطلوب: <b>${money(list.length * c.amount)}</b></div><div class="ok">المحصّل: ${money(paid * c.amount)}</div>
-    <div class="bad">المتبقي: ${money((list.length - paid) * c.amount)}</div><div class="mute">دفع ${paid} من ${list.length}</div>
+    <div>المطلوب: <b>${money(list.length * c.amount)}</b></div><div class="ok">المحصّل: ${money(got)}</div>
+    <div class="bad">المتبقي: ${money(need)}</div><div class="mute">أكمل ${paid} من ${list.length}</div>
     <button type="button">إغلاق</button>`;
   box.querySelector('button').onclick = () => box.close();
   box.onclose = () => box.remove();
@@ -192,7 +216,13 @@ document.addEventListener('click', async e => {
   const button = e.target.closest('button');
   if (!button) return;
   const d = button.dataset;
-  if (d.tab) {
+  if (d.clip) {
+    const icon = button.innerHTML;
+    try { await navigator.clipboard.writeText(d.clip); button.textContent = '✓'; }
+    catch { say('خطأ: تعذر النسخ.'); }
+    setTimeout(() => button.innerHTML = icon, 1500);
+  } else if (d.restore) await restoreClaim(archived.find(c => c.id === Number(d.restore)));
+  else if (d.tab) {
     for (const b of $('tabs').children) b.className = b === button ? 'on' : '';
     for (const id of ['pending', 'claims', 'students']) $(id).hidden = id !== d.tab;
     $('msg').hidden = true;
@@ -219,11 +249,16 @@ document.addEventListener('click', async e => {
 async function review(button, id, ok) {
   const p = pays.find(x => x.id === id), reason = $('why' + id).value.trim();
   if (!ok && !reason) return say('اكتب سبب الرفض أولاً.');
-  if (!await ask(ok ? `هل تأكدت من وصول المبلغ من ${nameOf(p)}؟` : `رفض طلب ${nameOf(p)}؟\nالسبب: ${reason}`)) return;
+  const c = claim(p.claim_id);
+  const value = Number($('sum' + id).value.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[,٬\s]/g, '').replace('٫', '.'));
+  const left = payOf({ id: p.student_id }, c).left;
+  if (ok && !(value > 0 && value <= left)) return say(`خطأ: اكتب مبلغاً صحيحاً لا يتجاوز ${money(left)}.`);
+  const differs = p.amount != null && value !== Number(p.amount) ? `الطالب كتب ${money(p.amount)} وستعتمد ${money(value)}.\n` : '';
+  if (!await ask(ok ? `${differs}هل تأكدت من وصول ${money(value)} من ${nameOf(p)}؟` : `رفض طلب ${nameOf(p)}؟\nالسبب: ${reason}`)) return;
   button.disabled = true;
   const now = new Date().toISOString();
   const { data, error } = await db.from('payments').update({
-    status: ok ? 'approved' : 'rejected', reject_reason: ok ? null : reason,
+    status: ok ? 'approved' : 'rejected', reject_reason: ok ? null : reason, ...(ok && { amount: value }),
     reviewed_by: userId, reviewed_at: now, updated_at: now
   }).eq('id', id).eq('status', 'pending').select();
   if (error) say('خطأ: ' + error.message);
@@ -264,11 +299,14 @@ function openForm(c, close = false) {
 }
 
 async function removeClaim(c) {
-  if (!await ask(`حذف المطالبة "${c.reason}"؟\nلا يمكن التراجع.`)) return;
-  const { error } = await db.from('claims').delete().eq('id', c.id);
-  if (error) return say('خطأ: ' + error.message);
-  say('تم حذف المطالبة ✅');
-  load();
+  const got = sum(students.map(s => payOf(s, c).paid));
+  if (!await ask(`حذف المطالبة "${c.reason}"؟\nتختفي من الطلاب، ويبقى سجلها ويمكن استرجاعها.${got ? `\nالمحصّل عليها: ${money(got)}` : ''}`)) return;
+  await finish(db.from('claims').update({ deleted_at: new Date().toISOString() }).eq('id', c.id), 'تم حذف المطالبة ✅');
+}
+
+async function restoreClaim(c) {
+  if (!await ask(`استرجاع المطالبة "${c.reason}"؟`)) return;
+  await finish(db.from('claims').update({ deleted_at: null }).eq('id', c.id), 'تم الاسترجاع ✅');
 }
 
 // المساحة وحذف صور الدفعات المقبولة الأقدم من شهر
@@ -318,19 +356,17 @@ function download(name, rows) {
 
 function exportClaim() {
   const c = claim(openClaim);
-  download('claim.csv', [['الاسم', 'السبب', 'المبلغ', 'الحالة', 'رقم العملية', 'تاريخ المراجعة'],
+  download('claim.csv', [['الاسم', 'السبب', 'المبلغ', 'المدفوع', 'الحالة', 'أرقام العمليات', 'آخر موافقة'],
     ...students.filter(s => applies(s, c)).map(s => {
-      const p = payOf(s, c);
-      return [s.full_name, c.reason, c.amount, labels[p?.status] || 'لم يدفع', p?.ref || '', p?.reviewed_at?.slice(0, 10) || ''];
+      const x = payOf(s, c);
+      return [s.full_name, c.reason, c.amount, x.paid, x.status === 'approved' ? 'مكتمل' : labels[x.status] || 'لم يدفع', x.ref, x.reviewed_at?.slice(0, 10) || ''];
     })]);
 }
 
 function exportStudents() {
   download('students.csv', [['الاسم', 'المطلوب', 'المدفوع', 'المتبقي'], ...students.map(s => {
-    const mine = claims.filter(c => applies(s, c));
-    const need = sum(mine.map(c => c.amount));
-    const paid = sum(mine.filter(c => payOf(s, c)?.status === 'approved').map(c => c.amount));
-    return [s.full_name, need, paid, need - paid];
+    const mine = claims.filter(c => applies(s, c)).map(c => ({ c, ...payOf(s, c) }));
+    return [s.full_name, sum(mine.map(x => x.c.amount)), sum(mine.map(x => x.paid)), sum(mine.map(x => x.left))];
   })]);
 }
 
@@ -433,3 +469,89 @@ if (title && outBtn) {
   title.before(topBar);
   topBar.append(outBtn, settingsButton);
 }
+// ===== إضافات: قائمة المكتمل، شكل الأزرار، وزر الصعود =====
+const extraStyle = document.createElement('style');
+extraStyle.textContent = `
+  button[data-claim],#back{color:var(--on);background:linear-gradient(var(--hi),var(--low));border-color:var(--edge)}
+  button[data-claim]:not(:active),#back:not(:active){box-shadow:inset 0 2px 0 #ffffff55,inset 0 -3px 6px #00000033,0 6px 0 var(--edge),0 12px 16px #00000045}  button[data-claim]{display:block;width:100%}
+  #back{display:inline-flex;align-items:center;gap:.4rem}
+  .theme-toggle.to-top{top:auto;color:var(--hi)}
+  .theme-toggle.to-top[hidden]{display:none}
+`;
+document.head.append(extraStyle);
+
+const icon = d => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+
+// سهم الرجوع (لليمين لأن الصفحة عربية)
+$('back').innerHTML = icon('M4 12h16M14 6l6 6-6 6') + 'رجوع للمطالبات';
+
+// زر قائمة المكتمل
+const doneButton = document.createElement('button');
+doneButton.type = 'button';
+doneButton.dataset.f = 'done';
+doneButton.textContent = 'المكتمل';
+$('filters').querySelector('[data-f="paid"]').before(doneButton);
+
+const inFilter = {
+  all: () => true,
+  done: x => x.status === 'approved',                      // دفع كل ما عليه
+  paid: x => x.paid > 0 && x.status !== 'approved',        // دفع جزءاً وبقي عليه
+  unpaid: x => x.paid === 0 && x.status !== 'approved',    // لم يدفع شيئاً
+  postponed: x => x.status === 'postponed'
+};
+
+showClaimRows = function () {
+  const c = claim(openClaim), q = $('claimSearch').value.trim();
+  if (!c) { openClaim = null; return showClaims(); }
+  const all = students.filter(s => applies(s, c)).map(s => ({ s, ...payOf(s, c) }));
+  const done = all.filter(inFilter.done).length;
+  $('summary').innerHTML = `<b>${esc(c.reason)}</b> | ${money(c.amount)}<div class="mute">مكتمل: ${done} من ${all.length} | المحصّل: ${money(sum(all.map(x => x.paid)))}</div>`;
+  const shown = all.filter(x => x.s.full_name.includes(q) && inFilter[filter](x));
+  $('claimRows').innerHTML = shown.map((x, i) => `<div class="box row">
+    <span>${i + 1}. ${esc(x.s.full_name)}</span><span class="${x.status === 'approved' ? 'ok' : x.status === 'pending' || x.status === 'postponed' ? 'wait' : 'bad'}">${paidText(x, c)}</span></div>`).join('')
+    || '<div class="mute">لا توجد نتائج.</div>';
+  for (const b of $('filters').children) b.className = b.dataset.f === filter ? 'on' : '';
+};
+$('claimSearch').oninput = showClaimRows;
+
+// زر الصعود لأول الصفحة
+const toTop = document.createElement('button');
+toTop.type = 'button';
+toTop.className = 'theme-toggle to-top';
+toTop.setAttribute('aria-label', 'الصعود لأعلى الصفحة');
+toTop.innerHTML = icon('M6 12l6-6 6 6M6 18l6-6 6 6');
+toTop.hidden = true;
+toTop.onclick = () => scrollTo({ top: 0, behavior: 'smooth' });
+document.body.append(toTop);
+addEventListener('scroll', () => {
+  toTop.hidden = scrollY < 300;
+  // يبقى فوق الشريط السفلي
+  toTop.style.bottom = (document.querySelector('nav.bottom')?.offsetHeight || 0) + 12 + 'px';
+}, { passive: true });
+
+
+// ===== حذف المطالبة المحذوفة نهائياً (للمشرف الرئيسي) =====
+async function purgeClaim(c) {
+  // المطالبة التي لها سجل دفع لا تُحذف حتى لا يضيع السجل
+  if (pays.some(p => p.claim_id === c.id)) return say('خطأ: لهذه المطالبة سجل دفعات، فلا يمكن حذفها نهائياً.');
+  if (!await ask(`حذف "${c.reason}" نهائياً؟\nلا يمكن استرجاعها بعد ذلك.`, 'حذف')) return;
+  await finish(db.from('claims').delete().eq('id', c.id), 'تم الحذف النهائي ✅');
+}
+
+const baseShowClaims = showClaims;
+showClaims = function () {
+  baseShowClaims();
+  if (!isMain) return;
+  for (const restore of $('claimList').querySelectorAll('[data-restore]')) {
+    const c = archived.find(x => x.id === Number(restore.dataset.restore));
+    const group = document.createElement('span');
+    group.style.cssText = 'display:flex;gap:.5rem';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = 'حذف';
+    remove.style.color = 'var(--bad)';
+    remove.onclick = () => purgeClaim(c);
+    restore.replaceWith(group);
+    group.append(restore, remove);
+  }
+};
