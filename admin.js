@@ -390,15 +390,36 @@ $('addNames').onclick = async () => {
   const fresh = names.filter(n => !students.some(s => s.full_name === n));
   if (!fresh.length) return say('لا توجد أسماء جديدة.');
   if (!await ask(`إضافة ${fresh.length} طالب؟`)) return;
+  // نافذة المطالبات قبل الإنشاء: الإلغاء يعيدك إلى الأسماء دون إضافة أحد
+  let chosen = [];
+  if (claims.length) {
+    const drafts = fresh.map(full_name => ({ id: 'new', full_name, created_at: '9999-01-01' }));
+    chosen = await choosePrior(drafts, true);
+    if (!chosen) return;
+  }
   $('addNames').disabled = true;
   const { data, error } = await db.from('students').insert(fresh.map(full_name => ({ full_name }))).select('id');
   $('addNames').disabled = false;
   if (error) return say(error.code === '23505' ? 'تشابه رمزان بالصدفة، اضغط إضافة مرة أخرى.' : 'خطأ: ' + error.message);
   $('names').value = '';
   say('أُضيف الطلاب ✅');
-  await load();
-  await choosePrior(data.map(x => student(x.id)).filter(Boolean));
+  const members = data.flatMap(x => chosen.map(claim_id => ({ student_id: x.id, claim_id })));
+  if (members.length) {
+    const saved = await db.from('claim_members').insert(members);
+    if (saved.error) say('خطأ: أضيف الطلاب ولم تُحفظ المطالبات: ' + saved.error.message);
+  }
+  load();
 };
+
+// زر إلغاء في أقصى اليسار بجانب زر إضافة
+const addRow = document.createElement('div');
+addRow.className = 'row';
+const cancelAdd = document.createElement('button');
+cancelAdd.type = 'button';
+cancelAdd.textContent = 'إلغاء';
+cancelAdd.onclick = () => { $('names').value = ''; $('addBox').hidden = true; };
+$('addNames').before(addRow);
+addRow.append($('addNames'), cancelAdd);
 
 $('search').oninput = showStudents;
 $('claimSearch').oninput = showClaimRows;
@@ -587,7 +608,8 @@ priorStyle.textContent = `
 `;
 document.head.append(priorStyle);
 
-function choosePrior(list) {
+// draft: طلاب لم يُنشأوا بعد، فنعيد أرقام المطالبات المختارة فقط (أو null عند الإلغاء)
+function choosePrior(list, draft = false) {
   const items = claims.filter(c => list.some(s => older(s, c)))
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
   if (!items.length) return;
@@ -615,7 +637,12 @@ function choosePrior(list) {
     total();
   };
   box.querySelector('#closePrior').onclick = () => box.close();
+  let result = null;
   box.querySelector('#savePrior').onclick = async () => {
+    if (draft) {
+      result = items.filter((c, i) => checks[i].checked).map(c => c.id);
+      return box.close();
+    }
     const add = [], drop = [];
     items.forEach((c, i) => list.forEach(s => {
       if (!older(s, c) || checks[i].disabled) return;
@@ -633,7 +660,7 @@ function choosePrior(list) {
     load();
   };
   return new Promise(done => {
-    box.onclose = () => { box.remove(); done(); };
+    box.onclose = () => { box.remove(); done(result); };
     document.body.append(box);
     total();
     box.showModal();
