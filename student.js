@@ -9,38 +9,53 @@ const digits = v => v.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)
 const labels = { postponed: 'مؤجل', pending: 'قيد المراجعة', approved: 'تم الدفع ✅', rejected: 'مرفوض، أعد الإرسال' };
 let userId, view = 'due';
 
+let rest = new Map();
+
 async function load() {
   const [claims, pays] = await Promise.all([
     db.from('claims').select('*').order('id', { ascending: false }),
-    db.from('payments').select('*')
+    db.from('payments').select('*').order('id')
   ]);
   const error = claims.error || pays.error;
   if (error) return say('خطأ: ' + error.message);
-  const mine = new Map(pays.data.map(p => [p.claim_id, p]));
-  const unpaid = claims.data.filter(c => mine.get(c.id)?.status !== 'approved');
-  $('total').textContent = money(unpaid.reduce((t, c) => t + Number(c.amount), 0));
-  $('late').hidden = !unpaid.some(c => mine.get(c.id)?.status !== 'pending'
-    && Date.now() - new Date(c.created_at) > 30 * 864e5);
 
-  $('list').innerHTML = claims.data.filter(c => (mine.get(c.id)?.status === 'approved') === (view === 'paid')).map(c => {
-    const p = mine.get(c.id);
-    const open = !p || p.status === 'postponed' || p.status === 'rejected';
-    const state = p?.status === 'approved' ? 'ok' : p?.status === 'pending' || p?.status === 'postponed' ? 'wait' : 'bad';
-    const line = (name, value) => value ? `<div><span class="mute">${name}:</span> <b>${value}</b></div>` : '';
-    return `<details class="box fold" style="font-size:1.15rem" open>
-      <summary>طلب رقم ${claims.data.length - claims.data.indexOf(c)}: ${esc(c.reason)}</summary>
-      ${line('المبلغ', money(c.amount))}
-      ${line('رقم الحساب', esc(c.pay_details))}
-      ${line('اسم الحساب', esc(c.account_name || ''))}
-      ${line('نوع الحساب', esc(c.account_type || ''))}
-      ${line('آخر موعد', esc(c.due_date || ''))}
-      <button type="button" data-copy="${esc(c.pay_details)}">نسخ رقم الحساب</button>
-      <div class="status ${state}">${p ? labels[p.status] : 'لم يدفع'}${p?.status === 'rejected' && p.reject_reason ? '<br>السبب: ' + esc(p.reject_reason) : ''}</div>
-      ${p?.status === 'approved' && p.reviewed_at ? line('تاريخ تأكيد الدفع', p.reviewed_at.slice(0, 10)) + line('رقم العملية', esc(p.ref || '')) : ''}
-      ${open ? `<input type="file" accept="image/*" id="file${c.id}" data-preview="img${c.id}" hidden>
+  const list = claims.data.filter(c => !c.deleted_at).map(c => {
+    const mine = pays.data.filter(p => p.claim_id === c.id);
+    const done = mine.filter(p => p.status === 'approved');
+    const paid = done.reduce((t, p) => t + Number(p.amount || 0), 0);
+    const left = Math.max(0, Math.round((c.amount - paid) * 100) / 100);
+    return { c, done, paid, left, open: mine.find(p => p.status !== 'approved') };
+  });
+  rest = new Map(list.map(x => [x.c.id, x.left]));
+  $('total').textContent = money(list.reduce((t, x) => t + x.left, 0));
+  $('late').hidden = !list.some(x => x.left > 0 && x.open?.status !== 'pending'
+    && Date.now() - new Date(x.c.created_at) > 30 * 864e5);
+
+  const field = (name, value, extra = '') => value
+    ? `<div class="field"><span class="mute">${name}</span><span class="value"><b>${value}</b>${extra}</span></div>` : '';
+
+  $('list').innerHTML = list.filter(x => (x.left === 0) === (view === 'paid')).map(({ c, done, paid, left, open }) => {
+    const waiting = open?.status === 'pending';
+    const state = !left ? 'ok' : waiting || open?.status === 'postponed' ? 'wait' : 'bad';
+    const text = !left ? 'مكتمل ✅'
+      : waiting ? `قيد المراجعة: ${money(open.amount)}`
+      : open ? labels[open.status] : paid ? 'لم يكتمل' : 'لم يدفع';
+    const copy = `<button type="button" class="copy-icon" data-clip="${esc(c.pay_details)}" aria-label="نسخ رقم الحساب" title="نسخ رقم الحساب"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg></button>`;
+    return `<details class="box fold" style="font-size:1.1rem" open>
+      <summary>طلب رقم ${claims.data.length - claims.data.findIndex(x => x.id === c.id)}: ${esc(c.reason)}</summary>
+      ${field('المبلغ', money(c.amount))}
+      ${field('دفعت', paid ? `${money(paid)} من ${money(c.amount)}` : '')}
+      ${field('رقم الحساب', esc(c.pay_details), copy)}
+      ${field('اسم الحساب', esc(c.account_name || ''))}
+      ${field('نوع الحساب', esc(c.account_type || ''))}
+      ${field('آخر موعد', esc(c.due_date || ''))}
+      <div class="status ${state}">${text}${open?.status === 'rejected' && open.reject_reason ? '<br>السبب: ' + esc(open.reject_reason) : ''}</div>
+      ${done.map((p, i) => field(`الدفعة ${i + 1}`, `${money(p.amount)}<br><small class="mute">${(p.reviewed_at || '').slice(0, 10)} | عملية ${esc(p.ref || '')}</small>`)).join('')}
+      ${left && !waiting ? `<input id="amt${c.id}" inputmode="decimal" placeholder="المبلغ الذي حولته (حتى ${left.toLocaleString('en')})">
+      <input id="ref${c.id}" inputmode="numeric" maxlength="6" placeholder="آخر 6 أرقام من رقم العملية">
+      <input type="file" accept="image/*" id="file${c.id}" data-preview="img${c.id}" hidden>
       <button type="button" data-pick="file${c.id}" style="width:100%"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-inline-end:.4rem"><path d="M4 8h3l2-3h6l2 3h3v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/></svg>إضافة صورة الإشعار</button>
       <img id="img${c.id}" alt="معاينة الإشعار" hidden style="max-width:100%;max-height:20rem;border-radius:.8rem">
-      <input id="ref${c.id}" inputmode="numeric" maxlength="6" placeholder="آخر 6 أرقام من رقم العملية">
       <div class="row"><button class="go" data-send="${c.id}">إرسال الإشعار</button>
       <button data-later="${c.id}">تأجيل</button></div>` : ''}
     </details>`;
@@ -61,14 +76,17 @@ async function compress(file) {
 async function send(id) {
   const file = $('file' + id).files[0];
   const ref = digits($('ref' + id).value);
+  const amount = Number(digits($('amt' + id).value).replace(/[,٬]/g, '').replace('٫', '.'));
+  if (!(amount > 0)) return say('خطأ: اكتب المبلغ الذي حولته.');
+  if (amount > rest.get(id)) return say(`خطأ: المبلغ أكبر من المطلوب منك (${money(rest.get(id))}).`);
   if (!file || !/^[0-9]{6}$/.test(ref)) return say('أرفق صورة الإشعار واكتب آخر 6 أرقام من رقم العملية.');
-  if (!await ask(`إرسال إشعار الدفع للمشرف؟\nرقم العملية: ${ref}`)) return;
+  if (!await ask(`إرسال إشعار الدفع للمشرف؟\nالمبلغ: ${money(amount)}\nرقم العملية: ${ref}`)) return;
   say('جارٍ الإرسال…');
   loader(true);
   const path = `${userId}/${id}-${Date.now()}.jpg`;
   const up = await db.storage.from('receipts').upload(path, await compress(file), { contentType: 'image/jpeg' });
   if (up.error) return say('تعذر رفع الصورة: ' + up.error.message);
-  const { error } = await db.rpc('submit_payment', { p_claim: id, p_ref: ref, p_path: path });
+  const { error } = await db.rpc('submit_payment', { p_claim: id, p_ref: ref, p_path: path, p_amount: amount });
   if (error) return say(error.message);
   say('أُرسل طلبك للمشرف ✅');
   await load();
@@ -91,7 +109,13 @@ $('list').onchange = e => {
 
 $('list').onclick = async e => {
   const button = e.target.closest('button');
-  if (!button || button.dataset.copy) return;
+  if (!button) return;
+  if (button.dataset.clip) {
+    const icon = button.innerHTML;
+    try { await navigator.clipboard.writeText(button.dataset.clip); button.textContent = '✓'; }
+    catch { say('خطأ: تعذر النسخ.'); }
+    return setTimeout(() => button.innerHTML = icon, 1500);
+  }
   if (button.dataset.pick) return $(button.dataset.pick).click();
   button.disabled = true;
   try {
