@@ -1,12 +1,12 @@
 const $ = id => document.getElementById(id);
-const say = text => { $('msg').className = /✅|تمت|جارٍ|تم التأجيل/.test(text) ? 'box' : 'box bad'; $('msg').textContent = text; $('msg').hidden = false; $('msg').scrollIntoView({ block: 'nearest' }); };
+const say = text => { $('msg').className = /✅|تمت|جارٍ/.test(text) ? 'box' : 'box bad'; $('msg').textContent = text; $('msg').hidden = false; $('msg').scrollIntoView({ block: 'nearest' }); };
 const esc = t => String(t).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
 const money = n => '\u2066' + Number(n).toLocaleString('en') + ' SDG\u2069';
 // أول اسمين، مع اعتبار "عبد الله" و"أبو بكر" اسماً واحداً
 const shortName = full => (full.trim().match(/(?:(?:عبد|أبو|ابو|أم|ام)\s+)?\S+/g) || []).slice(0, 2).join(' ');
 // تحويل الأرقام العربية إلى إنجليزية
 const digits = v => v.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\s/g, '');
-const labels = { postponed: 'مؤجل', pending: 'قيد المراجعة', approved: 'تم الدفع ✅', rejected: 'مرفوض، أعد الإرسال' };
+const labels = { pending: 'قيد المراجعة', approved: 'تم الدفع ✅', rejected: 'مرفوض، أعد الإرسال' };
 let userId, view = 'due';
 
 let rest = new Map();
@@ -37,7 +37,7 @@ async function load() {
 
   $('list').innerHTML = list.filter(x => (x.left === 0) === (view === 'paid')).map(({ c, done, paid, left, open }) => {
     const waiting = open?.status === 'pending';
-    const state = !left ? 'ok' : waiting || open?.status === 'postponed' ? 'wait' : 'bad';
+    const state = !left ? 'ok' : waiting ? 'wait' : 'bad';
     const text = !left ? 'مكتمل ✅'
       : waiting ? `قيد المراجعة: ${money(open.amount)}`
       : open ? labels[open.status] : paid ? 'لم يكتمل' : 'لم يدفع';
@@ -57,8 +57,7 @@ async function load() {
       <input type="file" accept="image/*" id="file${c.id}" data-preview="img${c.id}" hidden>
       <button type="button" data-pick="file${c.id}" style="width:100%"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-inline-end:.4rem"><path d="M4 8h3l2-3h6l2 3h3v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/></svg>إضافة صورة الإشعار</button>
       <img id="img${c.id}" alt="معاينة الإشعار" hidden style="max-width:100%;max-height:20rem;border-radius:.8rem">
-      <div class="row"><button class="go" data-send="${c.id}">إرسال الإشعار</button>
-      <button data-later="${c.id}">تأجيل</button></div>` : ''}
+      <div class="row"><button class="go" data-send="${c.id}">إرسال الإشعار</button></div>` : ''}
     </details>`;
   }).join('') || '<div class="box mute">لا يوجد شيء هنا.</div>';
 }
@@ -121,13 +120,6 @@ $('list').onclick = async e => {
   button.disabled = true;
   try {
     if (button.dataset.send) await send(Number(button.dataset.send));
-    else {
-      if (!await ask('تأجيل الدفع؟ المبلغ يبقى عليك.')) return;
-      const { error } = await db.rpc('postpone', { p_claim: Number(button.dataset.later) });
-      if (error) return say(error.message);
-      say('تم التأجيل. المبلغ يبقى عليك.');
-      await load();
-    }
   } catch (err) {
     say('حدث خطأ: ' + err.message);
   } finally {
