@@ -148,6 +148,7 @@ function showStudents() {
     return s.full_name.includes(q) ? `<div class="box card">
       ${menu(`${s.user_id ? `<button type="button" data-reset="${s.id}">كلمة سر مؤقتة</button>`
         : `<button type="button" data-copy="${esc(s.activation_code)}">نسخ رمز التفعيل</button>`}
+        <button type="button" data-receipts="${s.id}">إشعارات الطالب</button>
         <button type="button" data-rename="${s.id}">تعديل</button>
         ${claims.some(c => older(s, c)) ? `<button type="button" data-prior="${s.id}">المطالبات السابقة</button>` : ''}
         <button type="button" class="bad" data-remove="${s.id}">حذف</button>`)}
@@ -245,6 +246,7 @@ document.addEventListener('click', async e => {
   else if (d.menu) $(d.menu).hidden = !$(d.menu).hidden;
   else if (d.edit) openForm(claim(Number(d.edit)));
   else if (d.reset) await resetPassword(student(d.reset));
+  else if (d.receipts) await showReceipts(student(d.receipts), Number(d.only) || null);
   else if (d.info) claimInfo(claim(Number(d.info)));
   else if (d.prior) await choosePrior([student(d.prior)]);
   else if (d.rename) await renameStudent(student(d.rename));
@@ -523,7 +525,8 @@ showClaimRows = function () {
   const done = all.filter(inFilter.done).length;
   $('summary').innerHTML = `<b>${esc(c.reason)}</b> | ${money(c.amount)}<div class="mute">مكتمل: ${done} من ${all.length} | المحصّل: ${money(sum(all.map(x => x.paid)))}</div>`;
   const shown = all.filter(x => x.s.full_name.includes(q) && inFilter[filter](x));
-  $('claimRows').innerHTML = shown.map((x, i) => `<div class="box row">
+  $('claimRows').innerHTML = shown.map((x, i) => `<div class="box row card" style="padding-left:3.4rem">
+    ${pays.some(p => p.student_id === x.s.id && p.claim_id === c.id && p.status !== 'postponed') ? menu(`<button type="button" data-receipts="${x.s.id}" data-only="${c.id}">إشعارات الطالب</button>`) : ''}
     <span>${i + 1}. ${esc(x.s.full_name)}</span><span class="${x.status === 'approved' ? 'ok' : x.status === 'pending' ? 'wait' : 'bad'}">${paidText(x, c)}</span></div>`).join('')
     || '<div class="mute">لا توجد نتائج.</div>';
   for (const b of $('filters').children) b.className = b.dataset.f === filter ? 'on' : '';
@@ -638,4 +641,33 @@ function choosePrior(list) {
     total();
     box.showModal();
   });
+}
+
+// إشعارات الطالب: كل ما أرفقه، أو ما يخص مطالبة واحدة
+async function showReceipts(s, claimId) {
+  const list = pays.filter(p => p.student_id === s.id && p.status !== 'postponed' && (!claimId || p.claim_id === claimId))
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  loader(true);
+  const cards = await Promise.all(list.map(async p => {
+    const url = p.receipt_path
+      ? (await db.storage.from('receipts').createSignedUrl(p.receipt_path, 3600)).data?.signedUrl : null;
+    const c = [...claims, ...archived].find(x => x.id === p.claim_id);
+    return `<div class="box" style="text-align:start">
+      <b>${esc(c?.reason || 'مطالبة')}</b>
+      <div>${money(p.amount ?? c?.amount ?? 0)} | عملية ${esc(p.ref || '')}</div>
+      <div class="mute">${(p.reviewed_at || p.updated_at).slice(0, 10)}</div>
+      <div class="${p.status === 'approved' ? 'ok' : p.status === 'pending' ? 'wait' : 'bad'}">${labels[p.status] || ''}</div>
+      ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt="إشعار الدفع" style="max-width:100%;max-height:20rem"></a>`
+        : `<div class="mute">${p.receipt_path ? 'تعذر عرض الصورة' : 'حُذفت الصورة'}</div>`}
+    </div>`;
+  }));
+  loader(false);
+  const box = document.createElement('dialog');
+  box.className = 'ask';
+  box.style.maxHeight = '85vh';
+  box.innerHTML = `<h2>${esc(s.full_name)}</h2>${cards.join('') || '<div class="mute">لا توجد إشعارات.</div>'}<button type="button">إغلاق</button>`;
+  box.querySelector(':scope > button').onclick = () => box.close();
+  box.onclose = () => box.remove();
+  document.body.append(box);
+  box.showModal();
 }
