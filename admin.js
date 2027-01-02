@@ -391,16 +391,39 @@ $('addNames').onclick = async () => {
   const names = [...new Set($('names').value.split('\n').map(n => n.trim().replace(/\s+/g, ' ')).filter(Boolean))];
   const fresh = names.filter(n => !students.some(s => s.full_name === n));
   if (!fresh.length) return say('لا توجد أسماء جديدة.');
-  if (!await ask(`إضافة ${fresh.length} طالب؟`)) return;
   $('addNames').disabled = true;
-  const { data, error } = await db.from('students').insert(fresh.map(full_name => ({ full_name }))).select('id');
-  $('addNames').disabled = false;
-  if (error) return say(error.code === '23505' ? 'تشابه رمزان بالصدفة، اضغط إضافة مرة أخرى.' : 'خطأ: ' + error.message);
-  $('names').value = '';
-  say('أُضيف الطلاب ✅');
-  await load();
-  await choosePrior(data.map(x => student(x.id)).filter(Boolean));
+  try {
+    if (!await ask(`إضافة ${fresh.length} طالب؟`)) return;
+    // اختيار المطالبات السابقة قبل الإضافة، والإلغاء لا يضيف أحداً
+    let chosen = [];
+    if (claims.length) {
+      // طالب لم يُضف بعد، فكل المطالبات الحالية سابقة له
+      chosen = await choosePrior(fresh.map(full_name => ({ full_name, created_at: '9999-01-01' })), true);
+      if (!chosen) return;
+    }
+    const { data, error } = await db.from('students').insert(fresh.map(full_name => ({ full_name }))).select('id');
+    if (error) return say(error.code === '23505' ? 'تشابه رمزان بالصدفة، اضغط إضافة مرة أخرى.' : 'خطأ: ' + error.message);
+    $('names').value = '';
+    slide($('addBox'), false);
+    const members = data.flatMap(s => chosen.map(claim_id => ({ student_id: s.id, claim_id })));
+    const linked = members.length ? await db.from('claim_members').insert(members) : {};
+    say(linked.error ? 'خطأ: أُضيف الطلاب ولم تُحفظ المطالبات السابقة. حددها من قائمة الطالب. ' + linked.error.message : 'أُضيف الطلاب ✅');
+    await load();
+  } finally {
+    $('addNames').disabled = false;
+  }
 };
+
+// زر الإلغاء بجانب زر الإضافة: يغلق قائمة الإضافة ويمسح الأسماء
+const addRow = document.createElement('div');
+addRow.className = 'row';
+const addCancel = document.createElement('button');
+addCancel.type = 'button';
+addCancel.textContent = 'إلغاء';
+addCancel.onclick = () => { $('names').value = ''; slide($('addBox'), false); };
+$('addNames').before(addRow);
+addRow.append($('addNames'), addCancel);
+for (const b of addRow.children) b.style.flex = '1';
 
 $('search').oninput = showStudents;
 $('claimSearch').oninput = showClaimRows;
@@ -590,7 +613,7 @@ priorStyle.textContent = `
 `;
 document.head.append(priorStyle);
 
-function choosePrior(list) {
+function choosePrior(list, isNew = false) {
   const items = claims.filter(c => list.some(s => older(s, c)))
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
   if (!items.length) return;
@@ -617,8 +640,14 @@ function choosePrior(list) {
     open.forEach(x => x.checked = value);
     total();
   };
+  let picked = null;
   box.querySelector('#closePrior').onclick = () => box.close();
   box.querySelector('#savePrior').onclick = async () => {
+    // طالب جديد: نعيد الاختيار فقط، والإضافة تتم بعدها
+    if (isNew) {
+      picked = checks.filter(x => x.checked).map(x => Number(x.value));
+      return box.close();
+    }
     const add = [], drop = [];
     items.forEach((c, i) => list.forEach(s => {
       if (!older(s, c) || checks[i].disabled) return;
@@ -636,7 +665,7 @@ function choosePrior(list) {
     load();
   };
   return new Promise(done => {
-    box.onclose = () => { box.remove(); done(); };
+    box.onclose = () => { box.remove(); done(picked); };
     document.body.append(box);
     total();
     box.showModal();
