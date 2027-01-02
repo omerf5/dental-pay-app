@@ -108,3 +108,27 @@ details>summary::-webkit-details-marker{display:none}
 .field{display:flex;justify-content:space-between;align-items:center;gap:.8rem;margin:.5rem 0;padding:.6rem .9rem;border:1px solid var(--line);border-radius:.9rem}
 .field .value{display:flex;align-items:center;gap:.5rem;text-align:left;overflow-wrap:anywhere}
 button.copy-icon,button.copy-icon:active{min-height:2.4rem;width:2.4rem;padding:0;margin:0;border:0;background:none;box-shadow:none;transform:none;color:var(--ink)}
+
+/* ===== حركة سلسة للقوائم والنوافذ ===== */
+dialog.ask[open]{animation:pop .28s cubic-bezier(.2,.8,.2,1)}
+dialog.ask[open]::backdrop{animation:fade .28s ease}
+dialog.ask.leaving{animation:pop-out .17s ease-in forwards;pointer-events:none}
+dialog.ask.leaving::backdrop{animation:fade-out .17s ease-in forwards}
+@keyframes pop{from{opacity:0;transform:translateY(14px) scale(.94)}}
+@keyframes pop-out{to{opacity:0;transform:translateY(10px) scale(.96)}}
+@keyframes fade{from{opacity:0}}
+@keyframes fade-out{to{opacity:0}}
+
+.menu-list{transform-origin:top left}
+.menu.up .menu-list{bottom:100%;transform-origin:bottom left}
+.menu[open]>.menu-list{animation:grow .2s cubic-bezier(.2,.8,.2,1)}
+.menu.leaving>.menu-list{animation:shrink .17s ease-in forwards;pointer-events:none}
+@keyframes grow{from{opacity:0;transform:scale(.85)}}
+@keyframes shrink{to{opacity:0;transform:scale(.9)}}
+
+/* الأقسام والنماذج والرسائل */
+section,#claimsHome,#claimView,#form,#addBox,#msg,details.box:not(.fold)[open]>:not(summary){animation:rise .26s ease}
+#form.leaving,#addBox.leaving{animation:sink .17s ease-in forwards;pointer-events:none}
+.to-top{animation:fade .25s ease}
+@keyframes rise{from{opacity:0;transform:translateY(-8px)}}
+@keyframes sink{to{opacity:0;transform:translateY(-8px)}}

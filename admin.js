@@ -227,7 +227,7 @@ function claimInfo(c) {
 
 document.addEventListener('click', async e => {
   // إغلاق القوائم المفتوحة
-  document.querySelectorAll('.menu[open]').forEach(m => { if (!m.contains(e.target) || e.target.closest('button')) m.open = false; });
+  document.querySelectorAll('.menu[open]').forEach(m => { if (!m.contains(e.target) || e.target.closest('button')) closeMenu(m); });
   const button = e.target.closest('button');
   if (!button) return;
   const d = button.dataset;
@@ -242,7 +242,7 @@ document.addEventListener('click', async e => {
     for (const id of ['pending', 'claims', 'students']) $(id).hidden = id !== d.tab;
     $('msg').hidden = true;
   } else if (d.toggle === 'form') openForm(null, !$('form').hidden);
-  else if (d.toggle) $(d.toggle).hidden = !$(d.toggle).hidden;
+  else if (d.toggle) slide($(d.toggle), $(d.toggle).hidden);
   else if (d.menu) $(d.menu).hidden = !$(d.menu).hidden;
   else if (d.edit) openForm(claim(Number(d.edit)));
   else if (d.reset) await resetPassword(student(d.reset));
@@ -304,7 +304,7 @@ function openForm(c, close = false) {
   const form = $('form'), last = claims[claims.length - 1];
   form.reset();
   editId = c?.id ?? null;
-  form.hidden = close;
+  slide(form, !close);
   const source = c || last;
   $('details').value = source?.pay_details || '';
   $('holder').value = source?.account_name || '';

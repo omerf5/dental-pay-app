@@ -142,3 +142,51 @@ document.head.insertAdjacentHTML('beforeend', '<style>.fold.closing>summary::aft
   new MutationObserver(list => list.forEach(m => m.type === 'characterData' ? swap(m.target) : m.addedNodes.forEach(scan)))
     .observe(document.documentElement, { childList: true, subtree: true, characterData: true });
 })();
+
+// ===== حركة سلسة للقوائم والنوافذ المنبثقة =====
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+// يشغّل حركة الخروج (بإضافة leaving) ثم ينفذ الإغلاق
+function leave(el, done) {
+  if (calm.matches) return done();
+  if (el.classList.contains('leaving')) return;
+  el.classList.add('leaving');
+  setTimeout(() => { el.classList.remove('leaving'); done(); }, 170);
+}
+
+function closeMenu(menu) { if (menu.open) leave(menu, () => menu.open = false); }
+
+// إظهار قسم أو إخفاؤه (الظهور تحركه CSS)
+function slide(el, show) {
+  if (show) { el.classList.remove('leaving'); el.hidden = false; }
+  else if (!el.hidden) leave(el, () => el.hidden = true);
+}
+
+// كل النوافذ المنبثقة تتلاشى قبل أن تُغلق
+const closeNow = HTMLDialogElement.prototype.close;
+HTMLDialogElement.prototype.close = function (value) {
+  if (!this.open) return;
+  leave(this, () => closeNow.call(this, value));
+};
+// زر الرجوع أو Esc بنفس الحركة (ما عدا النافذة الإلزامية التي تمنع الإغلاق)
+document.addEventListener('cancel', e => {
+  const box = e.target;
+  if (!box.matches?.('dialog.ask') || box.oncancel) return;
+  e.preventDefault();
+  box.close();
+}, true);
+
+// قائمة النقاط الثلاث: فتح وإغلاق بحركة، وتُفتح للأعلى إن كانت قرب الشريط السفلي
+document.addEventListener('click', e => {
+  const summary = e.target.closest('.menu > summary');
+  if (!summary) return;
+  e.preventDefault();
+  const menu = summary.parentElement;
+  if (menu.open) return closeMenu(menu);
+  menu.classList.remove('up');
+  menu.open = true;
+  const list = menu.querySelector('.menu-list');
+  const floor = innerHeight - (document.querySelector('nav.bottom')?.offsetHeight || 0);
+  const top = menu.getBoundingClientRect().top;
+  if (top + summary.offsetHeight + list.offsetHeight > floor && top > list.offsetHeight) menu.classList.add('up');
+});
